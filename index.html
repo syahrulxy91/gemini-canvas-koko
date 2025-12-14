@@ -1,0 +1,1643 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { 
+  Users, 
+  BookOpen, 
+  Calendar, 
+  Trophy, 
+  LayoutDashboard, 
+  FileText, 
+  Filter, 
+  Search,
+  Menu,
+  X,
+  TrendingUp,
+  Award,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  Download,
+  ExternalLink,
+  Check, 
+  XCircle, 
+  Minus,
+  Clock,
+  Activity
+} from 'lucide-react';
+import { 
+  BarChart, 
+  Bar, 
+  XAxis, 
+  YAxis, 
+  CartesianGrid, 
+  Tooltip, 
+  Legend, 
+  ResponsiveContainer, 
+  PieChart, 
+  Pie, 
+  Cell,
+  LineChart,
+  Line
+} from 'recharts';
+
+// --- Colors & Theme Configuration ---
+const COLORS = {
+  primary: '#0f172a', // Navy/Slate 900
+  secondary: '#0891b2', // Cyan 600
+  accent: '#f59e0b', // Amber 500
+  accentHover: '#d97706',
+  background: '#f8fafc', // Slate 50
+  cardBg: '#ffffff',
+  textMain: '#334155', // Slate 700
+  textSub: '#64748b'  // Slate 500
+};
+
+// Vibrant but corporate palette for charts
+const CHART_COLORS = [
+  '#3b82f6', // Blue 500
+  '#10b981', // Emerald 500
+  '#f59e0b', // Amber 500
+  '#ef4444', // Red 500
+  '#8b5cf6', // Violet 500
+  '#ec4899', // Pink 500
+  '#06b6d4', // Cyan 500
+  '#f97316'  // Orange 500
+];
+
+// --- Helper: Robust CSV Parser ---
+const parseCSV = (text) => {
+  if (!text) return [];
+  
+  const rows = [];
+  let currentRow = [];
+  let currentField = '';
+  let insideQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    const nextChar = text[i + 1];
+
+    if (char === '"') {
+      if (insideQuotes && nextChar === '"') {
+        currentField += '"';
+        i++; // Skip escaped quote
+      } else {
+        insideQuotes = !insideQuotes;
+      }
+    } else if (char === ',' && !insideQuotes) {
+      currentRow.push(currentField.trim());
+      currentField = '';
+    } else if ((char === '\n' || char === '\r') && !insideQuotes) {
+      if (currentField || currentRow.length > 0) {
+        currentRow.push(currentField.trim());
+        rows.push(currentRow);
+      }
+      currentRow = [];
+      currentField = '';
+      if (char === '\r' && nextChar === '\n') i++; // Handle CRLF
+    } else {
+      currentField += char;
+    }
+  }
+  if (currentField || currentRow.length > 0) {
+    currentRow.push(currentField.trim());
+    rows.push(currentRow);
+  }
+
+  if (rows.length === 0) return [];
+
+  const headers = rows[0].map(h => h.replace(/['"]+/g, '').trim().replace(/^\uFEFF/, '')); 
+  
+  return rows.slice(1).map(row => {
+    const obj = {};
+    headers.forEach((header, index) => {
+      const cleanHeader = header;
+      obj[cleanHeader] = row[index] || '';
+      obj[cleanHeader.toLowerCase().replace(/\s/g, '_')] = row[index] || '';
+    });
+    return obj;
+  });
+};
+
+// --- Helper: Export to CSV ---
+const exportToCSV = (data, filename, columns = null) => {
+  if (!data || data.length === 0) {
+    alert("Tiada data untuk dieksport.");
+    return;
+  }
+
+  let headers = [];
+  let keys = [];
+
+  if (columns) {
+    headers = columns.map(c => c.header);
+    keys = columns.map(c => c.accessor);
+  } else {
+    keys = Object.keys(data[0]);
+    headers = keys;
+  }
+  
+  const csvContent = [
+    headers.join(','),
+    ...data.map(row => keys.map(key => {
+      const val = row[key] !== null && row[key] !== undefined ? String(row[key]).replace(/"/g, '""') : '';
+      return `"${val}"`;
+    }).join(','))
+  ].join('\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement('a');
+  if (link.download !== undefined) {
+    const url = URL.createObjectURL(blob);
+    link.setAttribute('href', url);
+    link.setAttribute('download', `${filename}.csv`);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+};
+
+// --- API Endpoints ---
+const DATA_URLS = {
+  teachers: "https://docs.google.com/spreadsheets/d/e/2PACX-1vT5hyZ3qpVvd2waLEUgpIgolrewn_-vNTQrJiwfOX14QxGJ0OF95U8p2Zakk5_HRx1c6SPmqfNgnwVX/pub?gid=1740482279&single=true&output=csv",
+  pupils: "https://docs.google.com/spreadsheets/d/e/2PACX-1vT5hyZ3qpVvd2waLEUgpIgolrewn_-vNTQrJiwfOX14QxGJ0OF95U8p2Zakk5_HRx1c6SPmqfNgnwVX/pub?gid=261141422&single=true&output=csv",
+  weeklyReports: "https://docs.google.com/spreadsheets/d/e/2PACX-1vT5hyZ3qpVvd2waLEUgpIgolrewn_-vNTQrJiwfOX14QxGJ0OF95U8p2Zakk5_HRx1c6SPmqfNgnwVX/pub?gid=2082396084&single=true&output=csv",
+  programs: "https://docs.google.com/spreadsheets/d/e/2PACX-1vT5hyZ3qpVvd2waLEUgpIgolrewn_-vNTQrJiwfOX14QxGJ0OF95U8p2Zakk5_HRx1c6SPmqfNgnwVX/pub?gid=61386420&single=true&output=csv",
+  achievements: "https://docs.google.com/spreadsheets/d/e/2PACX-1vT5hyZ3qpVvd2waLEUgpIgolrewn_-vNTQrJiwfOX14QxGJ0OF95U8p2Zakk5_HRx1c6SPmqfNgnwVX/pub?gid=1041629559&single=true&output=csv"
+};
+
+// --- Components ---
+
+const StatCard = ({ title, value, icon: Icon, colorClass, subtext }) => (
+  <div className="bg-white rounded-xl p-6 shadow-sm border-l-4 border-l-slate-800 hover:shadow-md transition-shadow h-full flex flex-col justify-between">
+    <div className="flex justify-between items-start">
+      <div>
+        <p className="text-sm font-semibold text-slate-500 uppercase tracking-wide">{title}</p>
+        <h3 className="text-4xl font-bold text-slate-800 mt-2">{value}</h3>
+        {subtext && <p className="text-sm text-slate-400 mt-1">{subtext}</p>}
+      </div>
+      <div className={`p-4 rounded-lg shadow-lg ${colorClass}`}>
+        <Icon size={28} className="text-white" />
+      </div>
+    </div>
+  </div>
+);
+
+const DataTable = ({ columns, data, title, compact = false, itemsPerPage }) => {
+  const [page, setPage] = useState(0);
+  const rowsPerPage = itemsPerPage || (compact ? 15 : 10);
+  const totalPages = Math.ceil(data.length / rowsPerPage);
+  
+  useEffect(() => {
+    setPage(0);
+  }, [data.length]);
+
+  const currentData = data.slice(page * rowsPerPage, (page + 1) * rowsPerPage);
+
+  return (
+    <div className="bg-white rounded-xl shadow-sm overflow-hidden border border-slate-200 flex flex-col h-full">
+      <div className="px-6 py-5 border-b border-slate-100 flex justify-between items-center bg-slate-50">
+        <h3 className="text-lg font-bold text-slate-800">{title}</h3>
+        <span className="text-xs font-bold px-3 py-1 bg-slate-200 rounded-full text-slate-700">
+          {data.length} Rekod
+        </span>
+      </div>
+      <div className="overflow-x-auto flex-1">
+        <table className="w-full text-sm text-left">
+          <thead className="text-sm text-slate-600 uppercase bg-slate-100 border-b">
+            <tr>
+              {columns.map((col, idx) => (
+                <th key={idx} className={`px-6 ${compact ? 'py-3' : 'py-4'} font-bold tracking-wide`}>{col.header}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {currentData.length > 0 ? (
+              currentData.map((row, idx) => (
+                <tr key={idx} className="bg-white hover:bg-slate-50 transition-colors">
+                  {columns.map((col, colIdx) => (
+                    <td key={colIdx} className={`px-6 ${compact ? 'py-3 text-sm' : 'py-4 text-base'} text-slate-700`}>
+                      {col.render ? col.render(row) : row[col.accessor] || '-'}
+                    </td>
+                  ))}
+                </tr>
+              ))
+            ) : (
+              <tr>
+                <td colSpan={columns.length} className="px-6 py-8 text-center text-slate-500 italic text-base">
+                  Tiada data ditemui untuk tapisan semasa.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {totalPages > 1 && (
+        <div className="flex justify-between items-center px-6 py-4 bg-slate-50 border-t mt-auto">
+          <button 
+            disabled={page === 0}
+            onClick={() => setPage(p => p - 1)}
+            className="p-2 rounded hover:bg-slate-200 disabled:opacity-30 text-slate-600"
+          >
+            <ChevronLeft size={24} />
+          </button>
+          <span className="text-sm font-medium text-slate-600">Halaman {page + 1} dari {totalPages}</span>
+          <button 
+            disabled={page === totalPages - 1}
+            onClick={() => setPage(p => p + 1)}
+            className="p-2 rounded hover:bg-slate-200 disabled:opacity-30 text-slate-600"
+          >
+            <ChevronRight size={24} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const FilterSelect = ({ label, value, onChange, options }) => (
+  <div className="flex flex-col min-w-[200px] flex-1">
+    <label className="text-xs font-bold text-slate-500 mb-1 uppercase tracking-wide">{label}</label>
+    <select 
+      value={value} 
+      onChange={(e) => onChange(e.target.value)}
+      className="bg-white border border-slate-300 text-slate-700 text-sm rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 shadow-sm"
+    >
+      <option value="All">Semua</option>
+      {options.map((opt, idx) => (
+        <option key={idx} value={opt}>{opt}</option>
+      ))}
+    </select>
+  </div>
+);
+
+// --- Main Application ---
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('overview');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [rawData, setRawData] = useState({
+    teachers: [],
+    pupils: [],
+    weeklyReports: [],
+    programs: [],
+    achievements: []
+  });
+
+  const [lastUpdated, setLastUpdated] = useState(new Date());
+
+  const fetchWithFallback = async (url) => {
+    try {
+      const response = await fetch(url);
+      if (response.ok) {
+        return await response.text();
+      }
+    } catch (err) {
+      console.warn("Direct fetch failed, attempting proxy...", err);
+    }
+
+    try {
+      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`;
+      const response = await fetch(proxyUrl);
+      if (!response.ok) throw new Error("Proxy fetch failed");
+      return await response.text();
+    } catch (err) {
+      throw new Error("Unable to fetch data source");
+    }
+  };
+
+  const fetchData = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      
+      const results = await Promise.all(
+        Object.entries(DATA_URLS).map(async ([key, url]) => {
+          try {
+            const text = await fetchWithFallback(url);
+            return { key, data: parseCSV(text) };
+          } catch (e) {
+            console.error(`Failed to load ${key}`, e);
+            return { key, data: [] }; 
+          }
+        })
+      );
+
+      const newData = results.reduce((acc, curr) => {
+        acc[curr.key] = curr.data;
+        return acc;
+      }, {});
+
+      setRawData(newData);
+      setLastUpdated(new Date());
+    } catch (err) {
+      console.error("Global Fetch Error:", err);
+      setError("Gagal memuatkan data. Sila semak sambungan internet.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  // --- Global Helpers ---
+
+  const getFlexible = (row, ...candidates) => {
+    for (const key of candidates) {
+        if (row[key]) return row[key];
+    }
+    for (const key of candidates) {
+        const normalized = key.toLowerCase().replace(/\s/g, '_');
+        if (row[normalized]) return row[normalized];
+    }
+    const rowKeys = Object.keys(row);
+    for (const candidate of candidates) {
+         const lowerCand = candidate.toLowerCase();
+         const found = rowKeys.find(k => k.toLowerCase().includes(lowerCand));
+         if (found && row[found]) return row[found];
+    }
+    return '';
+  };
+
+  const getDateValue = (dateStr) => {
+    if (!dateStr) return 0;
+    let cleanStr = dateStr.replace(/['"]/g, '').trim();
+    let d = new Date(cleanStr);
+    if (isNaN(d.getTime())) {
+        const parts = cleanStr.split(/[\/\-\.]/);
+        if (parts.length >= 3) {
+             const day = parts[0];
+             const month = parts[1];
+             const year = parts[2].split(' ')[0];
+             d = new Date(`${year}-${month}-${day}`);
+        }
+    }
+    return isNaN(d.getTime()) ? 0 : d.getTime();
+  };
+
+  const formatDate = (dateStr) => {
+    if (!dateStr) return '-';
+    let d = new Date(getDateValue(dateStr));
+    if (isNaN(d.getTime())) return dateStr;
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const year = d.getFullYear();
+    return `${day}/${month}/${year}`;
+  };
+
+  // Improved Link Cleaner
+  const ensureAbsoluteUrl = (url) => {
+    if (!url) return null;
+    const cleanUrl = url.toString().trim();
+    
+    // Invalid indicators
+    if (['tiada', '-', 'n/a', 'nil', ''].includes(cleanUrl.toLowerCase())) return null;
+
+    // REMOVED SPACE CHECK to allow any user-provided string to be attempted as a URL
+    // if (/\s/.test(cleanUrl)) return null; 
+    
+    // If it doesn't start with http/https, prepend it to avoid file not found errors
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+         return `https://${cleanUrl}`;
+    }
+    return cleanUrl;
+  };
+
+  const programMap = useMemo(() => {
+    const map = {};
+    if (!rawData.programs) return map;
+    
+    rawData.programs.forEach(p => {
+        const id = getFlexible(p, 'ID', 'No.', 'Bil', 'Kod', 'Code');
+        const name = getFlexible(p, 'Program', 'Nama Program', 'Aktiviti', 'Tajuk');
+        const level = getFlexible(p, 'Peringkat', 'Level', 'Taraf');
+        
+        if (id) {
+            map[id.toString().trim()] = { name: name || '-', level: level || '-' };
+        }
+    });
+    return map;
+  }, [rawData.programs]);
+
+
+  const stats = useMemo(() => {
+    if (loading) return {};
+    
+    const teachers = rawData.teachers || [];
+    const pupils = rawData.pupils || [];
+    
+    const getUnit = (i) => i['Unit'] || i['Badan Beruniform'] || i['unit'] || '';
+    const getKelab = (i) => i['Kelab'] || i['Kelab Persatuan'] || i['kelab'] || '';
+    const getSukan = (i) => i['Sukan'] || i['Sukan Permainan'] || i['sukan'] || '';
+    const getRumah = (i) => i['Rumah'] || i['Rumah Sukan'] || i['rumah'] || '';
+
+    const units = new Set([...teachers.map(getUnit), ...pupils.map(getUnit)]).size;
+    const kelabs = new Set([...teachers.map(getKelab), ...pupils.map(getKelab)]).size;
+    const sukans = new Set([...teachers.map(getSukan), ...pupils.map(getSukan)]).size;
+    const rumahs = new Set(teachers.map(getRumah)).size;
+
+    return {
+      totalTeachers: teachers.length,
+      totalPupils: pupils.length,
+      totalUnits: units,
+      totalKelab: kelabs,
+      totalSukan: sukans,
+      totalRumah: rumahs,
+      totalPrograms: rawData.programs?.length || 0,
+      totalReports: rawData.weeklyReports?.length || 0,
+      totalAchievements: rawData.achievements?.length || 0,
+    };
+  }, [rawData, loading]);
+
+  const processDistribution = (data, keys) => {
+    if (!data) return [];
+    const counts = {};
+    
+    const getValue = (item) => {
+        if (Array.isArray(keys)) {
+            for (const k of keys) {
+                if (item[k]) return item[k];
+                const rowKeys = Object.keys(item);
+                const found = rowKeys.find(rk => rk.toLowerCase().includes(k.toLowerCase()));
+                if (found && item[found]) return item[found];
+            }
+        } else {
+             if (item[keys]) return item[keys];
+        }
+        return null;
+    }
+
+    data.forEach(item => {
+      const val = getValue(item);
+      if (val) {
+        counts[val] = (counts[val] || 0) + 1;
+      }
+    });
+    return Object.keys(counts).map(k => ({ name: k, value: counts[k] })).sort((a,b) => b.value - a.value);
+  };
+
+  // --- Views ---
+
+  const OverviewView = () => {
+    const enrichedAchievements = useMemo(() => {
+        return rawData.achievements.map(a => {
+            const programID = getFlexible(a, 'ID Program', 'Program ID', 'Kod Program', 'Program');
+            const programInfo = programMap[programID] || { level: '-' };
+            let level = programInfo.level;
+            if (!level || level === '-') {
+                level = getFlexible(a, 'Peringkat', 'Level', 'Taraf');
+            }
+            return { Level: level || 'Unknown' };
+        });
+    }, [rawData.achievements, programMap]);
+
+    return (
+    <div className="space-y-6 animate-fade-in flex flex-col h-full">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <StatCard title="Jumlah Guru" value={stats.totalTeachers} icon={Users} colorClass="bg-blue-600" />
+        <StatCard title="Jumlah Murid" value={stats.totalPupils} icon={BookOpen} colorClass="bg-teal-500" />
+        <StatCard title="Jumlah Program" value={stats.totalPrograms} icon={Calendar} colorClass="bg-amber-500" />
+        <StatCard title="Pencapaian" value={stats.totalAchievements} icon={Trophy} colorClass="bg-rose-500" />
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col items-center justify-center h-full hover:shadow-md transition-shadow">
+            <span className="text-3xl font-bold text-slate-800">{stats.totalUnits}</span>
+            <span className="text-xs font-bold text-slate-500 uppercase tracking-widest mt-2">Unit Uniform</span>
+        </div>
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col items-center justify-center h-full hover:shadow-md transition-shadow">
+            <span className="text-3xl font-bold text-slate-800">{stats.totalKelab}</span>
+            <span className="text-xs font-bold text-slate-500 uppercase tracking-widest mt-2">Kelab & Persatuan</span>
+        </div>
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col items-center justify-center h-full hover:shadow-md transition-shadow">
+            <span className="text-3xl font-bold text-slate-800">{stats.totalSukan}</span>
+            <span className="text-xs font-bold text-slate-500 uppercase tracking-widest mt-2">Sukan & Permainan</span>
+        </div>
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col items-center justify-center h-full hover:shadow-md transition-shadow">
+            <span className="text-3xl font-bold text-slate-800">{stats.totalRumah}</span>
+            <span className="text-xs font-bold text-slate-500 uppercase tracking-widest mt-2">Rumah Sukan</span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-grow">
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-full flex flex-col">
+          <h3 className="text-lg font-bold text-slate-800 mb-6">Taburan Murid Mengikut Tahun</h3>
+          <div className="flex-grow min-h-[300px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={processDistribution(rawData.pupils, ['Tahun', 'Darjah', 'Tingkatan'])}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="name" tick={{fontSize: 12}} />
+                <YAxis />
+                <Tooltip />
+                <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                  {processDistribution(rawData.pupils, ['Tahun', 'Darjah', 'Tingkatan']).map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-full flex flex-col">
+          <h3 className="text-lg font-bold text-slate-800 mb-6">Tahap Pencapaian</h3>
+          <div className="flex-grow min-h-[300px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={processDistribution(enrichedAchievements, ['Level'])}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={80}
+                  outerRadius={110}
+                  paddingAngle={5}
+                  dataKey="value"
+                >
+                  {processDistribution(enrichedAchievements, ['Level']).map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip />
+                <Legend layout="vertical" verticalAlign="middle" align="right" />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+  };
+
+  const TeachersView = () => {
+    const [filters, setFilters] = useState({ Unit: 'All', Rumah: 'All' });
+    
+    const getFlexible = (row, ...candidates) => {
+        for (const key of candidates) {
+            if (row[key]) return row[key];
+        }
+        for (const key of candidates) {
+            const normalized = key.toLowerCase().replace(/\s/g, '_');
+            if (row[normalized]) return row[normalized];
+        }
+        const rowKeys = Object.keys(row);
+        for (const candidate of candidates) {
+             const lowerCand = candidate.toLowerCase();
+             const found = rowKeys.find(k => 
+                k.toLowerCase().includes(lowerCand) && 
+                !k.toLowerCase().includes('unit') && 
+                !k.toLowerCase().includes('program') 
+             );
+             if (found && row[found]) return row[found];
+        }
+        return '';
+    };
+    
+    const data = rawData.teachers.map(t => ({
+      ...t,
+      Unit: getFlexible(t, 'Unit', 'Badan Beruniform', 'unit'),
+      Kelab: getFlexible(t, 'Kelab', 'Kelab Persatuan', 'kelab'),
+      Sukan: getFlexible(t, 'Sukan', 'Sukan Permainan', 'sukan'),
+      Rumah: getFlexible(t, 'Rumah', 'Rumah Sukan', 'rumah'),
+      Name: getFlexible(t, 'Nama', 'Name', 'Nama Guru', 'Nama Penuh', 'Guru', 'name')
+    }));
+
+    const filteredData = data.filter(item => {
+      return (filters.Unit === 'All' || item.Unit === filters.Unit) &&
+             (filters.Rumah === 'All' || item.Rumah === filters.Rumah);
+    });
+
+    const uniqueUnits = [...new Set(data.map(d => d.Unit).filter(Boolean))];
+    const uniqueRumahs = [...new Set(data.map(d => d.Rumah).filter(Boolean))];
+
+    return (
+      <div className="space-y-6 animate-fade-in flex flex-col h-full">
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-wrap gap-6 items-end">
+          <FilterSelect label="Tapis mengikut Unit" value={filters.Unit} options={uniqueUnits} onChange={v => setFilters({...filters, Unit: v})} />
+          <FilterSelect label="Tapis mengikut Rumah" value={filters.Rumah} options={uniqueRumahs} onChange={v => setFilters({...filters, Rumah: v})} />
+          <button 
+            onClick={() => setFilters({ Unit: 'All', Rumah: 'All' })}
+            className="px-6 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-lg hover:bg-slate-200 transition-colors"
+          >
+            Set Semula
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-grow min-h-[400px]">
+           <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-full flex flex-col">
+             <h3 className="font-bold text-slate-800 mb-6 text-lg">Guru Mengikut Unit</h3>
+             <div className="flex-grow">
+               <ResponsiveContainer width="100%" height="100%">
+                 <BarChart data={processDistribution(filteredData, ['Unit'])} layout="vertical" margin={{ left: 20 }}>
+                   <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+                   <XAxis type="number" />
+                   <YAxis type="category" dataKey="name" width={140} tick={{fontSize: 11}} />
+                   <Tooltip />
+                   <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={24}>
+                        {processDistribution(filteredData, ['Unit']).map((entry, index) => (
+                            <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                        ))}
+                   </Bar>
+                 </BarChart>
+               </ResponsiveContainer>
+             </div>
+           </div>
+           <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-full flex flex-col">
+             <h3 className="font-bold text-slate-800 mb-6 text-lg">Guru Mengikut Rumah Sukan</h3>
+             <div className="flex-grow">
+               <ResponsiveContainer width="100%" height="100%">
+                 <PieChart>
+                    <Pie
+                      data={processDistribution(filteredData, ['Rumah'])}
+                      cx="50%"
+                      cy="50%"
+                      outerRadius={100}
+                      dataKey="value"
+                      label
+                    >
+                      {processDistribution(filteredData, ['Rumah']).map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip />
+                    <Legend layout="vertical" align="right" verticalAlign="middle" />
+                 </PieChart>
+               </ResponsiveContainer>
+             </div>
+           </div>
+        </div>
+
+        <div className="flex-grow">
+            <DataTable 
+            title="Senarai Data Guru" 
+            data={filteredData}
+            compact={true}
+            itemsPerPage={40} 
+            columns={[
+                { header: 'Nama', accessor: 'Name' },
+                { header: 'Unit Uniform', accessor: 'Unit' },
+                { header: 'Kelab/Persatuan', accessor: 'Kelab' },
+                { header: 'Sukan/Permainan', accessor: 'Sukan' },
+                { header: 'Rumah Sukan', accessor: 'Rumah' },
+            ]}
+            />
+        </div>
+      </div>
+    );
+  };
+
+  const PupilsView = () => {
+    // Extended state for all categories
+    const [filters, setFilters] = useState({ 
+        Tahun: 'All', 
+        Kelas: 'All',
+        Unit: 'All',
+        Kelab: 'All',
+        Sukan: 'All',
+        Rumah: 'All'
+    });
+
+    // --- Fuzzy Matching Logic for Pupils ---
+    const getFlexible = (row, ...candidates) => {
+        for (const key of candidates) {
+            if (row[key]) return row[key];
+        }
+        for (const key of candidates) {
+            const normalized = key.toLowerCase().replace(/\s/g, '_');
+            if (row[normalized]) return row[normalized];
+        }
+        const rowKeys = Object.keys(row);
+        for (const candidate of candidates) {
+             const lowerCand = candidate.toLowerCase();
+             const found = rowKeys.find(k => 
+                k.toLowerCase().includes(lowerCand) && 
+                !k.toLowerCase().includes('lahir') && 
+                !k.toLowerCase().includes('tarikh')   
+             );
+             if (found && row[found]) return row[found];
+        }
+        return '';
+    };
+
+    const data = rawData.pupils.map(p => ({
+        ...p,
+        Tahun: getFlexible(p, 'Tahun', 'Tingkatan', 'Darjah', 'Year', 'Form', 'Standard', 'Tahun / Tingkatan'),
+        Kelas: getFlexible(p, 'Kelas', 'Nama Kelas', 'Class'),
+        Name: getFlexible(p, 'Nama', 'Nama Murid', 'Name'),
+        NoKP: getFlexible(p, 'No KP', 'No. KP', 'KP', 'MyKid', 'IC', 'no_kp', 'No. MyKid', 'No MyKid'),
+        Unit: getFlexible(p, 'Unit', 'Badan Beruniform', 'Unit Beruniform'),
+        Kelab: getFlexible(p, 'Kelab', 'Kelab Persatuan'),
+        Sukan: getFlexible(p, 'Sukan', 'Sukan Permainan'),
+        Rumah: getFlexible(p, 'Rumah', 'Rumah Sukan')
+    }));
+
+    const filteredData = data.filter(item => {
+      return (filters.Tahun === 'All' || item.Tahun === filters.Tahun) &&
+             (filters.Kelas === 'All' || item.Kelas === filters.Kelas) &&
+             (filters.Unit === 'All' || item.Unit === filters.Unit) &&
+             (filters.Kelab === 'All' || item.Kelab === filters.Kelab) &&
+             (filters.Sukan === 'All' || item.Sukan === filters.Sukan) &&
+             (filters.Rumah === 'All' || item.Rumah === filters.Rumah);
+    });
+
+    const uniqueTahun = [...new Set(data.map(d => d.Tahun).filter(Boolean))].sort();
+    const uniqueKelas = [...new Set(data.map(d => d.Kelas).filter(Boolean))].sort();
+    const uniqueUnits = [...new Set(data.map(d => d.Unit).filter(Boolean))].sort();
+    const uniqueKelabs = [...new Set(data.map(d => d.Kelab).filter(Boolean))].sort();
+    const uniqueSukans = [...new Set(data.map(d => d.Sukan).filter(Boolean))].sort();
+    const uniqueRumahs = [...new Set(data.map(d => d.Rumah).filter(Boolean))].sort();
+
+    const isCategoryFilterActive = filters.Unit !== 'All' || filters.Kelab !== 'All' || filters.Sukan !== 'All' || filters.Rumah !== 'All';
+
+    const tableColumns = useMemo(() => {
+        const base = [
+            { header: 'Nama Murid', accessor: 'Name' },
+            { header: 'No KP', accessor: 'NoKP' },
+            { header: 'Tahun', accessor: 'Tahun' },
+            { header: 'Kelas', accessor: 'Kelas' },
+        ];
+
+        if (isCategoryFilterActive) {
+            return base;
+        }
+
+        return [
+            ...base,
+            { header: 'Unit', accessor: 'Unit' },
+            { header: 'Kelab', accessor: 'Kelab' },
+            { header: 'Sukan', accessor: 'Sukan' },
+            { header: 'Rumah', accessor: 'Rumah' },
+        ];
+    }, [isCategoryFilterActive]);
+
+    return (
+      <div className="space-y-6 animate-fade-in flex flex-col h-full">
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
+                <FilterSelect label="Tapis mengikut Tahun" value={filters.Tahun} options={uniqueTahun} onChange={v => setFilters({...filters, Tahun: v})} />
+                <FilterSelect label="Tapis mengikut Kelas" value={filters.Kelas} options={uniqueKelas} onChange={v => setFilters({...filters, Kelas: v})} />
+                <FilterSelect label="Tapis mengikut Unit Beruniform" value={filters.Unit} options={uniqueUnits} onChange={v => setFilters({...filters, Unit: v, Kelab: 'All', Sukan: 'All', Rumah: 'All'})} />
+                <FilterSelect label="Tapis mengikut Kelab Persatuan" value={filters.Kelab} options={uniqueKelabs} onChange={v => setFilters({...filters, Kelab: v, Unit: 'All', Sukan: 'All', Rumah: 'All'})} />
+                <FilterSelect label="Tapis mengikut Sukan Permainan" value={filters.Sukan} options={uniqueSukans} onChange={v => setFilters({...filters, Sukan: v, Unit: 'All', Kelab: 'All', Rumah: 'All'})} />
+                <FilterSelect label="Tapis mengikut Rumah Sukan" value={filters.Rumah} options={uniqueRumahs} onChange={v => setFilters({...filters, Rumah: v, Unit: 'All', Kelab: 'All', Sukan: 'All'})} />
+            </div>
+            
+            <div className="flex flex-wrap gap-4 items-center justify-between border-t pt-6 border-slate-100">
+                <button 
+                    onClick={() => setFilters({ Tahun: 'All', Kelas: 'All', Unit: 'All', Kelab: 'All', Sukan: 'All', Rumah: 'All' })} 
+                    className="px-6 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-lg hover:bg-slate-200 transition-colors"
+                >
+                    Set Semula Tapisan
+                </button>
+                
+                <button 
+                    onClick={() => exportToCSV(filteredData, 'Pupils_Data_Export', tableColumns)}
+                    className="flex items-center space-x-2 px-6 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 font-bold shadow-md transition-all hover:translate-y-[-2px]"
+                >
+                    <Download size={18} />
+                    <span>Eksport ke CSV</span>
+                </button>
+            </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-grow min-h-[350px]">
+           <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-full flex flex-col">
+             <h3 className="font-bold text-slate-800 mb-6 text-lg">Taburan Murid Mengikut Tahun</h3>
+             <div className="flex-grow">
+               <ResponsiveContainer width="100%" height="100%">
+                 <BarChart data={processDistribution(filteredData, ['Tahun'])}>
+                   <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                   <XAxis dataKey="name" tick={{fontSize: 12}} />
+                   <YAxis />
+                   <Tooltip />
+                   <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                        {processDistribution(filteredData, ['Tahun']).map((entry, index) => (
+                            <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                        ))}
+                   </Bar>
+                 </BarChart>
+               </ResponsiveContainer>
+             </div>
+           </div>
+           <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-full flex flex-col">
+             <h3 className="font-bold text-slate-800 mb-6 text-lg">Murid Mengikut Unit Beruniform</h3>
+             <div className="flex-grow">
+               <ResponsiveContainer width="100%" height="100%">
+                 <BarChart data={processDistribution(filteredData, ['Unit'])} layout="vertical" margin={{left: 40}}>
+                   <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+                   <XAxis type="number" />
+                   <YAxis type="category" dataKey="name" width={140} tick={{fontSize: 11}} />
+                   <Tooltip />
+                   <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={20}>
+                        {processDistribution(filteredData, ['Unit']).map((entry, index) => (
+                            <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                        ))}
+                   </Bar>
+                 </BarChart>
+               </ResponsiveContainer>
+             </div>
+           </div>
+        </div>
+
+        <div className="flex-grow">
+            <DataTable 
+                title="Data Induk Murid" 
+                data={filteredData}
+                compact={true}
+                itemsPerPage={30}
+                columns={tableColumns}
+            />
+        </div>
+      </div>
+    );
+  };
+
+  const ReportsView = () => {
+    // CATEGORY CONFIGURATION
+    const CATEGORIES = {
+      'Unit Beruniform': ['Kadet Pertahanan Awam', 'Pandu Puteri', 'Kadet Remaja Sekolah', 'Pengakap', 'PBSM', 'Puteri Islam', 'Pengakap (PPKI)'],
+      'Sukan Permainan': ['Bola Baling', 'Badminton', 'Bola Jaring', 'Bola Tampar', 'Bola Sepak', 'Catur', 'Olahraga'],
+      'Kelab Persatuan': ['STEM', 'Rukun Negara', 'SPBT', 'Kerjaya', 'Bahasa Inggeris', 'Agama Islam', 'Komputer', 'Doktor Muda', 'Pencegahan Jenayah', 'Usahawan Muda (PPKI)'],
+      'Rumah Sukan': ['Hijau', 'Biru', 'Kuning', 'Merah', 'Jingga']
+    };
+
+    const [filterCategory, setFilterCategory] = useState('All');
+    const [filterUnit, setFilterUnit] = useState('All');
+    const [activeStatusTab, setActiveStatusTab] = useState('Unit Beruniform');
+
+    // Get available units based on category selection
+    const availableUnits = filterCategory === 'All' 
+        ? [] 
+        : CATEGORIES[filterCategory] || [];
+
+    // Helper to auto-assign category
+    const assignCategory = (unitName) => {
+        if (!unitName) return '-';
+        const norm = unitName.toLowerCase();
+        for (const [cat, units] of Object.entries(CATEGORIES)) {
+            if (units.some(u => norm.includes(u.toLowerCase()))) {
+                return cat;
+            }
+        }
+        return 'Lain-lain';
+    };
+
+    // --- Fuzzy Matching Logic for Reports ---
+    const getFlexible = (row, ...candidates) => {
+        // 1. Try exact matches first
+        for (const key of candidates) {
+            if (row[key]) return row[key];
+        }
+        // 2. Try normalized snake_case
+        for (const key of candidates) {
+            const normalized = key.toLowerCase().replace(/\s/g, '_');
+            if (row[normalized]) return row[normalized];
+        }
+        // 3. Partial match
+        const rowKeys = Object.keys(row);
+        for (const candidate of candidates) {
+             const lowerCand = candidate.toLowerCase();
+             const found = rowKeys.find(k => k.toLowerCase().includes(lowerCand));
+             if (found && row[found]) return row[found];
+        }
+        return '';
+    };
+
+    // --- GROUPING LOGIC FOR REPORT AGGREGATION ---
+    const aggregatedReports = useMemo(() => {
+        if (!rawData.weeklyReports) return [];
+
+        const groups = {};
+
+        rawData.weeklyReports.forEach(r => {
+            // Flexible extraction
+            const idLaporan = getFlexible(r, 'ID Laporan', 'Report ID', 'ID');
+            const idKehadiranUnit = getFlexible(r, 'ID Kehadiran Unit', 'Unit Attendance ID');
+            const idKehadiran = getFlexible(r, 'ID Kehadiran', 'Attendance ID');
+            
+            const unit = getFlexible(r, 'Unit', 'Nama Unit', 'Badan Beruniform', 'Kelab Persatuan', 'Sukan Permainan', 'Pasukan');
+            const week = getFlexible(r, 'Minggu', 'Week', 'Bil Minggu', 'Minggu Ke', 'Bil');
+            const date = getFlexible(r, 'Tarikh Perjumpaan', 'Tarikh', 'Date', 'Timestamp', 'Hari', 'Masa');
+            const activity = getFlexible(r, 'Aktiviti', 'Activity', 'Laporan', 'Ringkasan', 'Topik', 'Catatan');
+            
+            // Expanded No KP search
+            const noKP = getFlexible(r, 'No. Kad Pengenalan', 'No. MyKid', 'No KP', 'No. KP', 'MyKid', 'IC', 'KP', 'No. Sijil Lahir');
+            
+            // Explicit Attendance Column
+            const explicitAtt = getFlexible(r, 'Kehadiran', 'Attendance', 'Jumlah Hadir', 'Total');
+
+            // Unique Key Construction
+            let key = '';
+            if (idLaporan) key = `id-${idLaporan}`;
+            else if (idKehadiranUnit) key = `unitid-${idKehadiranUnit}`;
+            else if (unit && week) key = `uw-${unit}-${week}`;
+            else key = `raw-${Math.random()}`; // Fallback
+
+            if (!groups[key]) {
+                groups[key] = {
+                    key,
+                    Unit: unit,
+                    Week: week,
+                    Date: '',
+                    Activity: '',
+                    Attendees: new Set(),
+                    ExplicitAttendance: 0, // Track explicit value
+                    Category: assignCategory(unit)
+                };
+            }
+
+            // Update details if found in current row (prioritize non-empty)
+            if (date && !groups[key].Date) groups[key].Date = date;
+            if (activity && !groups[key].Activity) groups[key].Activity = activity;
+            
+            // Add Attendee
+            if (noKP) {
+                groups[key].Attendees.add(noKP);
+            }
+            
+            // Update Explicit Attendance (take max found)
+            if (explicitAtt) {
+                const val = parseInt(explicitAtt, 10);
+                if (!isNaN(val) && val > groups[key].ExplicitAttendance) {
+                    groups[key].ExplicitAttendance = val;
+                }
+            }
+        });
+
+        return Object.values(groups).map(g => ({
+            ...g,
+            // Prefer calculated count from rows, fallback to explicit column
+            Attendance: g.Attendees.size > 0 ? g.Attendees.size : (g.ExplicitAttendance > 0 ? g.ExplicitAttendance : 0)
+        }));
+
+    }, [rawData.weeklyReports]);
+
+
+    // 1. Filter Data (using aggregatedReports)
+    const filteredData = aggregatedReports.filter(item => {
+        const itemUnit = (item.Unit || '').toLowerCase().trim();
+
+        if (filterCategory !== 'All') {
+            const validUnits = CATEGORIES[filterCategory].map(u => u.toLowerCase());
+            const matchesCategory = validUnits.some(u => itemUnit.includes(u));
+            if (!matchesCategory) return false;
+        }
+
+        if (filterUnit !== 'All') {
+            if (!itemUnit.includes(filterUnit.toLowerCase())) return false;
+        }
+
+        return true;
+    });
+
+    // Helper to get numeric timestamp for sorting
+    const getDateValue = (dateStr) => {
+        if (!dateStr) return 0;
+        let cleanStr = dateStr.replace(/['"]/g, '').trim();
+        let d = new Date(cleanStr);
+        
+        // Handle DD/MM/YYYY manually if standard parsing fails
+        if (isNaN(d.getTime())) {
+            const parts = cleanStr.split(/[\/\-\.]/);
+            if (parts.length >= 3) {
+                 const day = parts[0];
+                 const month = parts[1];
+                 const year = parts[2].split(' ')[0];
+                 // Construct YYYY-MM-DD
+                 d = new Date(`${year}-${month}-${day}`);
+            }
+        }
+        return isNaN(d.getTime()) ? 0 : d.getTime();
+    };
+
+    // 2. Sort: Latest Date Top, then Latest Week Top
+    const sortedData = [...filteredData].sort((a, b) => {
+        const dateA = getDateValue(a.Date);
+        const dateB = getDateValue(b.Date);
+        
+        if (dateA !== dateB) {
+            return dateB - dateA; // Date Descending
+        }
+        
+        const wA = parseInt(a.Week) || 0;
+        const wB = parseInt(b.Week) || 0;
+        return wB - wA; // Week Descending fallback
+    });
+
+    const formatDate = (dateStr) => {
+        if (!dateStr) return '-';
+        
+        let d = new Date(getDateValue(dateStr)); // Reuse logic via timestamp
+
+        if (isNaN(d.getTime())) return dateStr;
+
+        // Ensure DD/MM/YYYY output
+        const day = String(d.getDate()).padStart(2, '0');
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const year = d.getFullYear();
+        return `${day}/${month}/${year}`;
+    };
+
+    // STATUS MATRIX
+    const SubmissionStatus = () => {
+        const units = CATEGORIES[activeStatusTab];
+        const weeks = Array.from({length: 12}, (_, i) => i + 1);
+
+        return (
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex-grow flex flex-col">
+                <div className="flex border-b border-slate-200 overflow-x-auto">
+                    {Object.keys(CATEGORIES).map(cat => (
+                        <button
+                            key={cat}
+                            onClick={() => setActiveStatusTab(cat)}
+                            className={`px-6 py-4 text-sm font-bold whitespace-nowrap transition-colors ${
+                                activeStatusTab === cat 
+                                ? 'bg-slate-50 text-slate-800 border-b-4 border-slate-800' 
+                                : 'text-slate-500 hover:bg-slate-50'
+                            }`}
+                        >
+                            {cat}
+                        </button>
+                    ))}
+                </div>
+                <div className="overflow-x-auto flex-grow">
+                    <table className="w-full text-sm text-left">
+                        <thead className="text-xs text-slate-500 uppercase bg-slate-50 border-b">
+                            <tr>
+                                <th className="px-6 py-4 font-bold w-1/4 tracking-wide">Nama Unit</th>
+                                {weeks.map(w => (
+                                    <th key={w} className="px-2 py-4 text-center w-12 font-bold">M{w}</th>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                            {units.map((unit, idx) => (
+                                <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                                    <td className="px-6 py-4 font-medium text-slate-700">{unit}</td>
+                                    {weeks.map(w => {
+                                        const hasReport = aggregatedReports.some(r => {
+                                            const rUnit = (r.Unit || '').toLowerCase();
+                                            const rWeek = parseInt(r.Week);
+                                            return rUnit.includes(unit.toLowerCase()) && rWeek === w;
+                                        });
+
+                                        return (
+                                            <td key={w} className="px-2 py-4 text-center">
+                                                {hasReport ? (
+                                                    <div className="w-6 h-6 bg-green-500 rounded-md flex items-center justify-center mx-auto shadow-md transform hover:scale-110 transition-transform">
+                                                      <Check size={16} className="text-white" strokeWidth={3} />
+                                                    </div>
+                                                ) : (
+                                                    <Minus size={16} className="text-slate-200 mx-auto" />
+                                                )}
+                                            </td>
+                                        );
+                                    })}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        );
+    };
+
+    return (
+      <div className="space-y-6 animate-fade-in flex flex-col h-full">
+         <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-wrap gap-6 items-end">
+             <FilterSelect label="Tapis mengikut Kategori" value={filterCategory} options={Object.keys(CATEGORIES)} onChange={(v) => { setFilterCategory(v); setFilterUnit('All'); }} />
+             {filterCategory !== 'All' && (
+                 <FilterSelect label={`Pilih ${filterCategory}`} value={filterUnit} options={availableUnits} onChange={setFilterUnit} />
+             )}
+             <button 
+                onClick={() => { setFilterCategory('All'); setFilterUnit('All'); }}
+                className="px-6 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-lg hover:bg-slate-200 transition-colors"
+             >
+               Set Semula Tapisan
+             </button>
+         </div>
+
+         <SubmissionStatus />
+
+         <div className="flex-grow">
+            <DataTable 
+            title="Log Aktiviti Mingguan" 
+            data={sortedData}
+            compact={true} // Enabled compact view
+            itemsPerPage={30} // Show 30 items
+            columns={[
+                { header: 'Minggu', accessor: 'Week' },
+                { header: 'Tarikh', accessor: 'Date', render: (row) => formatDate(row.Date) },
+                { header: 'Kategori', accessor: 'Category' },
+                { header: 'Unit', accessor: 'Unit' },
+                { header: 'Aktiviti', accessor: 'Activity' },
+                { header: 'Kehadiran', accessor: 'Attendance' },
+            ]}
+            />
+         </div>
+      </div>
+    )
+  };
+
+  const ProgramsView = () => {
+    const [filterPeringkat, setFilterPeringkat] = useState('All');
+
+    const getFlexible = (row, ...candidates) => {
+        for (const key of candidates) {
+            if (row[key]) return row[key];
+        }
+        for (const key of candidates) {
+            const normalized = key.toLowerCase().replace(/\s/g, '_');
+            if (row[normalized]) return row[normalized];
+        }
+        const rowKeys = Object.keys(row);
+        for (const candidate of candidates) {
+             const lowerCand = candidate.toLowerCase();
+             const found = rowKeys.find(k => k.toLowerCase().includes(lowerCand));
+             if (found && row[found]) return row[found];
+        }
+        return '';
+    };
+
+    const getDateValue = (dateStr) => {
+        if (!dateStr) return 0;
+        let cleanStr = dateStr.replace(/['"]/g, '').trim();
+        let d = new Date(cleanStr);
+        if (isNaN(d.getTime())) {
+            const parts = cleanStr.split(/[\/\-\.]/);
+            if (parts.length >= 3) {
+                 const day = parts[0];
+                 const month = parts[1];
+                 const year = parts[2].split(' ')[0];
+                 d = new Date(`${year}-${month}-${day}`);
+            }
+        }
+        return isNaN(d.getTime()) ? 0 : d.getTime();
+    };
+
+    const formatDate = (dateStr) => {
+        if (!dateStr) return '-';
+        let d = new Date(getDateValue(dateStr));
+        if (isNaN(d.getTime())) return dateStr;
+        const day = String(d.getDate()).padStart(2, '0');
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const year = d.getFullYear();
+        return `${day}/${month}/${year}`;
+    };
+
+    const ensureAbsoluteUrl = (url) => {
+        if (!url) return null;
+        const cleanUrl = url.toString().trim();
+        if (['tiada', '-', 'n/a', 'nil', ''].includes(cleanUrl.toLowerCase())) return null;
+        if (cleanUrl.indexOf(' ') > 0) return null; 
+        if (cleanUrl.indexOf('.') === -1 && !cleanUrl.startsWith('http')) return null;
+        if (/^https?:\/\//i.test(cleanUrl)) return cleanUrl;
+        return `https://${cleanUrl}`;
+    };
+
+    const data = rawData.programs.map(p => {
+        const name = getFlexible(p, 'Program', 'Nama Program', 'Aktiviti', 'Tajuk');
+        const date = getFlexible(p, 'Tarikh', 'Date', 'Masa', 'Hari', 'Timestamp');
+        const peringkat = getFlexible(p, 'Peringkat', 'Level', 'Taraf') || '-';
+        const preparedBy = getFlexible(p, 'Disediakan Oleh', 'Disediakan', 'Guru', 'Pelapor', 'Setiausaha', 'Guru Penasihat') || '-';
+        
+        // Added 'Link Laporan' explicitly as the first candidate
+        const link = getFlexible(p, 'Link Laporan', 'Link', 'Pautan', 'URL', 'Drive', 'File', 'Bukti', 'Folder') || ''; 
+        
+        return {
+            Name: name,
+            Date: date,
+            Peringkat: peringkat,
+            PreparedBy: preparedBy,
+            Link: link,
+            raw: p
+        };
+    });
+
+    const uniquePeringkat = ['All', ...new Set(data.map(d => d.Peringkat).filter(p => p !== '-'))].sort();
+
+    const filteredData = data.filter(item => {
+        if (filterPeringkat === 'All') return true;
+        return item.Peringkat === filterPeringkat;
+    });
+
+    const sortedData = [...filteredData].sort((a, b) => {
+        return getDateValue(b.Date) - getDateValue(a.Date);
+    });
+
+    const chartData = useMemo(() => {
+        const counts = {};
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        sortedData.forEach(item => {
+            const val = getDateValue(item.Date);
+            if (val === 0) return;
+            const d = new Date(val);
+            const key = months[d.getMonth()];
+            counts[key] = (counts[key] || 0) + 1;
+        });
+        return months.map(m => ({ name: m, value: counts[m] || 0 }));
+    }, [sortedData]);
+
+    return (
+        <div className="space-y-6 animate-fade-in flex flex-col h-full">
+            <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-wrap gap-6 items-end">
+                <FilterSelect label="Tapis mengikut Peringkat" value={filterPeringkat} options={uniquePeringkat} onChange={setFilterPeringkat} />
+                <button 
+                    onClick={() => setFilterPeringkat('All')}
+                    className="px-6 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-lg hover:bg-slate-200 transition-colors"
+                >
+                    Set Semula Tapisan
+                </button>
+            </div>
+
+            <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 min-h-[350px] flex flex-col">
+                <h3 className="font-bold text-slate-800 mb-6 text-lg">Kekerapan Program Bulanan</h3>
+                <div className="flex-grow">
+                    <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={chartData}>
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                            <XAxis dataKey="name" />
+                            <YAxis allowDecimals={false} />
+                            <Tooltip />
+                            <Bar dataKey="value" radius={[4, 4, 0, 0]} barSize={40}>
+                                {chartData.map((entry, index) => (
+                                    <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                                ))}
+                            </Bar>
+                        </BarChart>
+                    </ResponsiveContainer>
+                </div>
+            </div>
+
+            <div className="flex-grow">
+                <DataTable 
+                    title="Laporan Program" 
+                    data={sortedData}
+                    compact={true}
+                    columns={[
+                        { header: 'Tarikh', accessor: 'Date', render: (row) => formatDate(row.Date) },
+                        { header: 'Nama Program', accessor: 'Name' },
+                        { header: 'Peringkat', accessor: 'Peringkat' },
+                        { header: 'Disediakan Oleh', accessor: 'PreparedBy' },
+                        { 
+                            header: 'Laporan', 
+                            accessor: 'Link',
+                            render: (row) => {
+                                const url = ensureAbsoluteUrl(row.Link);
+                                return url ? (
+                                    <a 
+                                        href={url} 
+                                        target="_blank" 
+                                        rel="noopener noreferrer" 
+                                        className="inline-flex items-center justify-center px-3 py-1 bg-green-600 text-white text-xs font-bold rounded hover:bg-green-700 transition-colors uppercase tracking-wider"
+                                    >
+                                        OPEN
+                                    </a>
+                                ) : '-';
+                            }
+                        },
+                    ]}
+                />
+            </div>
+        </div>
+    );
+  };
+
+  const AchievementsView = () => {
+      const [filterAchievement, setFilterAchievement] = useState('All');
+
+      const data = rawData.achievements.map(a => {
+          const programID = getFlexible(a, 'ID Program', 'Program ID', 'Kod Program', 'Program');
+          const programInfo = programMap[programID] || { name: programID || '-', level: '-' };
+
+          return {
+              Student: getFlexible(a, 'Nama Murid', 'Student', 'Nama', 'Peserta'),
+              Class: getFlexible(a, 'Kelas', 'Tingkatan', 'Tahun', 'Darjah'),
+              Level: programInfo.level !== '-' ? programInfo.level : getFlexible(a, 'Peringkat', 'Level', 'Taraf'),
+              Rank: getFlexible(a, 'Pencapaian', 'Rank', 'Kedudukan', 'Johan'),
+              ProgramName: programInfo.name
+          };
+      });
+
+      const uniqueAchievements = ['All', ...new Set(data.map(d => d.Rank).filter(r => r && r !== '-'))].sort();
+
+      const filteredData = data.filter(item => {
+          if (filterAchievement === 'All') return true;
+          return item.Rank === filterAchievement;
+      });
+
+      return (
+        <div className="space-y-6 animate-fade-in flex flex-col h-full">
+           <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-wrap gap-6 items-end">
+                <FilterSelect label="Tapis mengikut Pencapaian" value={filterAchievement} options={uniqueAchievements} onChange={setFilterAchievement} />
+                <button 
+                    onClick={() => setFilterAchievement('All')}
+                    className="px-6 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-lg hover:bg-slate-200 transition-colors"
+                >
+                    Set Semula Tapisan
+                </button>
+           </div>
+
+           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-[400px]">
+               <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-full flex flex-col">
+                    <h3 className="font-bold text-slate-800 mb-6 text-lg">Pencapaian Mengikut Peringkat</h3>
+                    <div className="flex-grow">
+                        <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={processDistribution(filteredData, ['Level'])} layout="vertical" margin={{left: 20}}>
+                                <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+                                <XAxis type="number" />
+                                <YAxis type="category" dataKey="name" width={100} tick={{fontSize: 11}} />
+                                <Tooltip />
+                                <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={24}>
+                                    {processDistribution(filteredData, ['Level']).map((entry, index) => (
+                                        <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                                    ))}
+                                </Bar>
+                            </BarChart>
+                        </ResponsiveContainer>
+                    </div>
+               </div>
+               <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col justify-center items-center text-center h-full hover:shadow-md transition-shadow">
+                    <div className="p-6 bg-amber-50 rounded-full mb-6">
+                        <Award size={80} className="text-amber-500" />
+                    </div>
+                    <h2 className="text-6xl font-bold text-slate-800">{filteredData.length}</h2>
+                    <p className="text-slate-500 text-lg mt-2 font-medium">Jumlah Pencapaian Direkodkan</p>
+               </div>
+           </div>
+
+           <div className="flex-grow">
+                <DataTable 
+                    title="Senarai Pencapaian Murid" 
+                    data={filteredData}
+                    compact={true} // Enabled compact view
+                    itemsPerPage={30} // Show 30 items
+                    columns={[
+                    { header: 'Nama Murid', accessor: 'Student' },
+                    { header: 'Kelas', accessor: 'Class' },
+                    { header: 'Program', accessor: 'ProgramName' },
+                    { header: 'Peringkat', accessor: 'Level' },
+                    { header: 'Pencapaian', accessor: 'Rank' },
+                    ]}
+                />
+           </div>
+        </div>
+      )
+  };
+
+  const RecentLogsView = () => {
+    const logs = useMemo(() => {
+        const allLogs = [];
+
+        // 1. Process Weekly Reports
+        rawData.weeklyReports.forEach(r => {
+            const date = getFlexible(r, 'Timestamp', 'Tarikh Perjumpaan', 'Tarikh', 'Date');
+            const unit = getFlexible(r, 'Unit', 'Nama Unit', 'Badan Beruniform', 'Kelab', 'Sukan');
+            const user = getFlexible(r, 'Disediakan Oleh', 'Disediakan', 'Guru', 'Pelapor', 'Guru Penasihat', 'Nama Guru');
+            const week = getFlexible(r, 'Minggu', 'Week');
+
+            if (unit && (user || date)) {
+                allLogs.push({
+                    type: 'Weekly Report',
+                    unit: unit,
+                    user: user || 'Unknown User',
+                    date: date,
+                    rawDate: getDateValue(date),
+                    details: `Week ${week || '?'}`,
+                    icon: FileText,
+                    color: 'text-blue-500',
+                    bg: 'bg-blue-50'
+                });
+            }
+        });
+
+        // 2. Process Programs
+        rawData.programs.forEach(p => {
+            const date = getFlexible(p, 'Timestamp', 'Tarikh', 'Date');
+            const name = getFlexible(p, 'Program', 'Nama Program');
+            const user = getFlexible(p, 'Disediakan Oleh', 'Disediakan', 'Guru', 'Pelapor');
+            const unit = getFlexible(p, 'Unit', 'Unit Anjuran');
+
+            if (name && (user || date)) {
+                allLogs.push({
+                    type: 'Program Report',
+                    unit: unit || 'School Program',
+                    user: user || 'Unknown User',
+                    date: date,
+                    rawDate: getDateValue(date),
+                    details: name,
+                    icon: Calendar,
+                    color: 'text-amber-500',
+                    bg: 'bg-amber-50'
+                });
+            }
+        });
+
+        // Sort by Date Descending
+        return allLogs.sort((a, b) => b.rawDate - a.rawDate).slice(0, 50); // Show top 50
+    }, [rawData]);
+
+    return (
+        <div className="space-y-6 animate-fade-in flex flex-col h-full">
+            <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-full flex flex-col">
+                <h3 className="font-bold text-slate-800 text-xl mb-6 flex items-center gap-2">
+                    <Activity className="text-slate-400" />
+                    Log Serahan Terkini
+                </h3>
+                
+                <div className="flex-grow overflow-y-auto pr-2">
+                    {logs.length > 0 ? (
+                        <div className="space-y-4">
+                            {logs.map((log, idx) => (
+                                <div key={idx} className="flex items-start gap-4 p-4 rounded-lg hover:bg-slate-50 transition-colors border border-slate-100">
+                                    <div className={`p-3 rounded-full ${log.bg} flex-shrink-0`}>
+                                        <log.icon size={20} className={log.color} />
+                                    </div>
+                                    <div className="flex-grow min-w-0">
+                                        <div className="flex justify-between items-start gap-2">
+                                            <p className="text-sm font-bold text-slate-800 truncate">
+                                                {log.user}
+                                            </p>
+                                            <span className="text-xs text-slate-400 whitespace-nowrap flex items-center gap-1">
+                                                <Clock size={12} />
+                                                {formatDate(log.date)}
+                                            </span>
+                                        </div>
+                                        <p className="text-sm text-slate-600 mt-1">
+                                            Menghantar <span className="font-medium text-slate-800">{log.type}</span> untuk <span className="font-medium text-cyan-600">{log.unit}</span>
+                                        </p>
+                                        <p className="text-xs text-slate-400 mt-1 italic">
+                                            {log.details}
+                                        </p>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="flex flex-col items-center justify-center h-64 text-slate-400">
+                            <Activity size={48} className="mb-4 opacity-20" />
+                            <p>Tiada aktiviti terkini ditemui.</p>
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+  };
+
+  if (loading) {
+      return (
+          <div className="min-h-screen bg-slate-900 flex flex-col justify-center items-center relative overflow-hidden font-sans">
+              <div className="absolute inset-0 z-0 opacity-40">
+                  <div className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] bg-blue-600/30 rounded-full blur-[120px] animate-pulse"></div>
+                  <div className="absolute bottom-[-10%] right-[-10%] w-[500px] h-[500px] bg-cyan-600/30 rounded-full blur-[120px] animate-pulse" style={{animationDelay: '2s'}}></div>
+              </div>
+
+              <div className="relative z-10 flex flex-col items-center">
+                  <div className="relative w-28 h-28 mb-10">
+                      <div className="absolute inset-0 border-4 border-slate-800 rounded-full opacity-30"></div>
+                      <div className="absolute inset-0 border-t-4 border-cyan-400 rounded-full animate-spin"></div>
+                      <div className="absolute inset-3 border-b-4 border-blue-500 rounded-full animate-spin" style={{animationDuration: '2s', animationDirection: 'reverse'}}></div> 
+                      <div className="absolute inset-0 flex items-center justify-center">
+                          <LayoutDashboard className="text-white drop-shadow-[0_0_15px_rgba(34,211,238,0.5)]" size={36} />
+                      </div>
+                  </div>
+
+                  <div className="text-center space-y-4">
+                      <h2 className="text-3xl font-black text-white tracking-[0.2em] uppercase drop-shadow-lg">
+                          SKGM Dashboard
+                      </h2>
+                      <div className="flex items-center justify-center space-x-3">
+                          <span className="text-cyan-400 text-sm font-mono tracking-wider animate-pulse">SYSTEM INITIALIZING</span>
+                          <div className="flex space-x-1.5">
+                              <span className="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-bounce" style={{animationDelay: '0ms'}}></span>
+                              <span className="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-bounce" style={{animationDelay: '150ms'}}></span>
+                              <span className="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-bounce" style={{animationDelay: '300ms'}}></span>
+                          </div>
+                      </div>
+                  </div>
+              </div>
+              
+              <div className="absolute bottom-0 w-full h-[2px] bg-gradient-to-r from-transparent via-cyan-500/50 to-transparent"></div>
+          </div>
+      );
+  }
+
+  if (error) {
+    return (
+        <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4">
+            <div className="bg-white p-8 rounded-xl shadow-lg max-w-md text-center border border-red-100">
+                <div className="text-red-500 mb-6 mx-auto bg-red-50 w-20 h-20 rounded-full flex items-center justify-center">
+                    <X size={40} />
+                </div>
+                <h3 className="text-2xl font-bold text-slate-800 mb-2">Connection Error</h3>
+                <p className="text-slate-500 mb-8 leading-relaxed">{error}</p>
+                <button onClick={() => fetchData()} className="w-full bg-slate-900 text-white px-6 py-3 rounded-lg hover:bg-slate-800 flex items-center justify-center space-x-2 font-bold transition-all shadow-lg hover:shadow-xl">
+                    <RefreshCw size={20} /> <span>Retry Data Load</span>
+                </button>
+            </div>
+        </div>
+    );
+  }
+
+  const NavItem = ({ id, label, icon: Icon }) => (
+    <button
+      onClick={() => { setActiveTab(id); if (window.innerWidth < 1024) setIsSidebarOpen(false); }}
+      className={`w-full flex items-center space-x-3 px-6 py-4 transition-all duration-200 border-l-4 ${
+        activeTab === id 
+        ? 'bg-slate-800 text-amber-400 border-amber-500' 
+        : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100 border-transparent'
+      }`}
+    >
+      <Icon size={20} />
+      <span className="font-semibold tracking-wide text-sm">{label}</span>
+    </button>
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-100 flex font-sans text-slate-800">
+      <aside 
+        className={`fixed inset-y-0 left-0 z-30 w-72 bg-slate-900 transform transition-transform duration-300 ease-in-out lg:translate-x-0 lg:static lg:inset-auto flex flex-col shadow-2xl
+        ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
+      >
+        <div className="h-24 flex items-center px-6 bg-slate-950 border-b border-slate-800">
+           <div className="bg-gradient-to-br from-amber-400 to-amber-600 p-2.5 rounded-xl mr-4 shadow-lg">
+             <LayoutDashboard size={24} className="text-slate-900" />
+           </div>
+           <div>
+             <h1 className="text-white font-black text-xl leading-tight tracking-tight">UNIT KOKO</h1>
+             <p className="text-slate-400 text-xs font-medium tracking-wide mt-0.5">SK GUA MUSANG 2025</p>
+           </div>
+        </div>
+
+        <nav className="flex-1 py-8 space-y-1 overflow-y-auto">
+          <NavItem id="overview" label="Overview" icon={LayoutDashboard} />
+          <NavItem id="teachers" label="DATA GURU" icon={Users} />
+          <NavItem id="pupils" label="Data Induk Murid" icon={BookOpen} />
+          <NavItem id="reports" label="Laporan Mingguan" icon={FileText} />
+          <NavItem id="programs" label="Laporan Program" icon={Calendar} />
+          <NavItem id="achievements" label="Pencapaian Murid" icon={Trophy} />
+          <NavItem id="logs" label="Log Aktiviti" icon={Activity} />
+        </nav>
+
+        <div className="p-6 border-t border-slate-800 bg-slate-900/50">
+            <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">Status Sistem</p>
+            <div className="flex items-center text-xs text-green-400 font-mono">
+                <span className="w-2 h-2 bg-green-500 rounded-full mr-2 animate-pulse"></span>
+                Dalam Talian • {lastUpdated.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+            </div>
+        </div>
+      </aside>
+
+      <main className="flex-1 flex flex-col min-w-0 overflow-hidden h-screen">
+        <header className="bg-white border-b border-slate-200 h-20 flex items-center justify-between px-6 lg:hidden shadow-sm z-20">
+            <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-2 text-slate-600 hover:bg-slate-50 rounded-lg transition-colors">
+                <Menu size={28} />
+            </button>
+            <span className="font-black text-lg text-slate-800 tracking-tight">SKGM KOKO</span>
+            <div className="w-8"></div> 
+        </header>
+
+        <div className="flex-1 overflow-y-auto p-4 md:p-8 scroll-smooth">
+            <div className="max-w-8xl mx-auto h-full flex flex-col">
+                <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
+                    <div>
+                        <h2 className="text-3xl font-black text-slate-800 capitalize tracking-tight">
+                            {activeTab === 'overview' ? 'Overview' : activeTab === 'teachers' ? 'Data Guru' : activeTab === 'pupils' ? 'Data Induk Murid' : activeTab === 'reports' ? 'Laporan Mingguan' : activeTab === 'programs' ? 'Laporan Program' : activeTab === 'achievements' ? 'Pencapaian Murid' : 'Log Aktiviti'}
+                        </h2>
+                        <p className="text-slate-500 font-medium mt-1">
+                            Mengurus dan memantau aktiviti kokurikulum.
+                        </p>
+                    </div>
+                    {activeTab !== 'overview' && activeTab !== 'logs' && (
+                        <div className="bg-white px-4 py-2 rounded-lg border border-slate-200 shadow-sm text-sm font-medium text-slate-500">
+                            {rawData[activeTab === 'reports' ? 'weeklyReports' : activeTab]?.length || 0} Jumlah Rekod
+                        </div>
+                    )}
+                </div>
+
+                <div className="flex-grow">
+                    {activeTab === 'overview' && <OverviewView />}
+                    {activeTab === 'teachers' && <TeachersView />}
+                    {activeTab === 'pupils' && <PupilsView />}
+                    {activeTab === 'reports' && <ReportsView />}
+                    {activeTab === 'programs' && <ProgramsView />}
+                    {activeTab === 'achievements' && <AchievementsView />}
+                    {activeTab === 'logs' && <RecentLogsView />}
+                </div>
+            </div>
+        </div>
+      </main>
+
+      {isSidebarOpen && (
+        <div 
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-20 lg:hidden"
+            onClick={() => setIsSidebarOpen(false)}
+        ></div>
+      )}
+    </div>
+  );
+}
